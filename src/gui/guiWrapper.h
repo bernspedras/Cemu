@@ -42,21 +42,29 @@ enum struct PlatformKeyCodes : uint32
 	RCONTROL = VK_RCONTROL,
 	TAB = VK_TAB,
 	ESCAPE = VK_ESCAPE,
+	LSHIFT = VK_LSHIFT,
+	RSHIFT = VK_RSHIFT,
 #elif BOOST_OS_LINUX
 	LCONTROL = GDK_KEY_Control_L,
 	RCONTROL = GDK_KEY_Control_R,
 	TAB = GDK_KEY_Tab,
 	ESCAPE = GDK_KEY_Escape,
+	LSHIFT = GDK_KEY_Shift_L,
+	RSHIFT = GDK_KEY_Shift_R,
 #elif BOOST_OS_MACOS
 	LCONTROL = kVK_Control,
 	RCONTROL = kVK_RightControl,
 	TAB = kVK_Tab,
 	ESCAPE = kVK_Escape,
+	LSHIFT = kVK_Shift,
+	RSHIFT = kVK_RightShift,
 #else
 	LCONTROL = 0,
 	RCONTROL = 0,
 	TAB = 0,
 	ESCAPE = 0,
+	LSHIFT = 0,
+	RSHIFT = 0,
 #endif
 };
 

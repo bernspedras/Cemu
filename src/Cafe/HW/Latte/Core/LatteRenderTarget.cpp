@@ -1009,7 +1009,8 @@ static void _copyToBackbuffer(LatteTextureView* textureView, bool isPadView, con
 
 // Urso fork: the TV and the GamePad laid out together in the main window, as DS / 3DS emulators lay out their two
 // screens. The GamePad window, when open, still gets the GamePad image too (a phone can show it from there).
-// Ctrl+1..5 pick a layout, Ctrl+0 goes back to upstream's behaviour; Ctrl+Tab still swaps which screen leads.
+// Ctrl+Shift+1..5 pick a layout, Ctrl+Shift+0 goes back to upstream's behaviour; Ctrl+Tab still swaps which screen
+// leads. (The same keys in our melonDS and Azahar forks: Azahar has Ctrl+3 for 3D, so plain Ctrl+digit was out.)
 enum UrsoLayout : sint32
 {
 	kUrsoOff = 0,        // upstream: one screen in the main window
@@ -1026,7 +1027,8 @@ static float s_ursoAspect[2] = { 16.0f / 9.0f, 16.0f / 9.0f }; // [0] TV, [1] Ga
 static sint32 Urso_Layout()
 {
 	static bool keyWasDown[6]{};
-	const bool ctrl = gui_isKeyDown(PlatformKeyCodes::LCONTROL) || gui_isKeyDown(PlatformKeyCodes::RCONTROL);
+	const bool ctrl = (gui_isKeyDown(PlatformKeyCodes::LCONTROL) || gui_isKeyDown(PlatformKeyCodes::RCONTROL))
+		&& (gui_isKeyDown(PlatformKeyCodes::LSHIFT) || gui_isKeyDown(PlatformKeyCodes::RSHIFT));
 	for (sint32 i = 0; i < 6; i++)
 	{
 		const bool down = ctrl && gui_isKeyDown((uint32)('0' + i)); // '0'..'5' are their Windows virtual-key codes
