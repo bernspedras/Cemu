@@ -703,6 +703,8 @@ void LatteRenderTarget_trackUpdates()
 	}
 }
 
+static bool s_ursoMainDrawn = false; // Urso fork: an image already went to the main window this frame (layouts below)
+
 void LatteRenderTarget_itHLESwapScanBuffer()
 {
 	performanceMonitor.cycle[performanceMonitor.cycleIndex].frameCounter++;
@@ -1039,7 +1041,6 @@ enum UrsoLayout : sint32
 	kUrsoHybrid = 5,     // leading screen large, and both small on its right
 };
 
-static bool s_ursoMainDrawn = false; // an image already went to the main window this frame
 static float s_ursoAspect[2] = { 16.0f / 9.0f, 16.0f / 9.0f }; // [0] TV, [1] GamePad, from their last images
 
 static sint32 Urso_Layout()
