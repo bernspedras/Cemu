@@ -712,6 +712,7 @@ void LatteRenderTarget_itHLESwapScanBuffer()
 	FrameBenchmarkHelper::FrameEnd();
 	LatteGPUState.frameCounter++;
 	g_renderer->SwapBuffers(true, true);
+	s_ursoMainDrawn = false; // Urso fork: the next frame's first image clears the main window again
 
 	catchOpenGLError();
 	performanceMonitor.gpuTime_frameTime.beginMeasuring();
@@ -890,7 +891,22 @@ void LatteRenderTarget_getScreenImageArea(sint32* x, sint32* y, sint32* width, s
 		*fullHeight = h;
 }
 
+// Urso fork: one image of a screen layout, at a place of the main window chosen by the caller
+struct UrsoQuad
+{
+	sint32 x, y, width, height;
+	bool clear; // first image this frame: clear the whole window
+	bool ui;    // draw the overlays (software keyboard, notifications) with this one
+};
+
+static void _copyToBackbuffer(LatteTextureView* textureView, bool isPadView, const UrsoQuad* quad);
+
 void LatteRenderTarget_copyToBackbuffer(LatteTextureView* textureView, bool isPadView)
+{
+	_copyToBackbuffer(textureView, isPadView, nullptr);
+}
+
+static void _copyToBackbuffer(LatteTextureView* textureView, bool isPadView, const UrsoQuad* quad)
 {
 	// make sure texture is updated to latest data in cache
 	LatteTexture_UpdateDataToLatest(textureView->baseTexture);
@@ -911,6 +927,14 @@ void LatteRenderTarget_copyToBackbuffer(LatteTextureView* textureView, bool isPa
 	bool clearBackground = false;
 	if (imageWidth != fullscreenWidth || imageHeight != fullscreenHeight)
 		clearBackground = true;
+	if (quad)
+	{
+		imageX = quad->x;
+		imageY = quad->y;
+		imageWidth = quad->width;
+		imageHeight = quad->height;
+		clearBackground = quad->clear;
+	}
 
 	const bool renderUpsideDown = ActiveSettings::RenderUpsideDownEnabled();
 	// force disable bicubic scaling if output resolution is equal/smaller than input resolution
@@ -991,6 +1015,8 @@ void LatteRenderTarget_copyToBackbuffer(LatteTextureView* textureView, bool isPa
 	cemu_assert(shader);
 	g_renderer->DrawBackbufferQuad(textureView, shader, filter==LatteTextureView::MagFilter::kLinear, imageX, imageY, imageWidth, imageHeight, isPadView, clearBackground);
 	g_renderer->HandleScreenshotRequest(textureView, isPadView);
+	if (quad && !quad->ui)
+		return;
 	if (!g_renderer->ImguiBegin(!isPadView))
 		return;
 	swkbd_render(!isPadView);
@@ -999,7 +1025,122 @@ void LatteRenderTarget_copyToBackbuffer(LatteTextureView* textureView, bool isPa
 	g_renderer->ImguiEnd();
 }
 
-void LatteRenderTarget_itHLECopyColorBufferToScanBuffer(MPTR colorBufferPtr, uint32 colorBufferWidth, uint32 colorBufferHeight, uint32 colorBufferSliceIndex, uint32 colorBufferFormat, uint32 colorBufferPitch, Latte::E_HWTILEMODE colorBufferTilemode, uint32 colorBufferSwizzle, uint32 renderTarget)
+// Urso fork: the TV and the GamePad laid out together in the main window, as DS / 3DS emulators lay out their two
+// screens. The GamePad window, when open, still gets the GamePad image too (a phone can show it from there).
+// Ctrl+1..5 pick a layout, Ctrl+0 goes back to upstream's behaviour; Ctrl+Tab still swaps which screen leads.
+enum UrsoLayout : sint32
+{
+	kUrsoOff = 0,        // upstream: one screen in the main window
+	kUrsoSingle = 1,     // only the leading screen
+	kUrsoStacked = 2,    // leading screen above, the other below
+	kUrsoSideBySide = 3, // leading screen left, the other right
+	kUrsoLarge = 4,      // leading screen large, the other small at its bottom right
+	kUrsoHybrid = 5,     // leading screen large, and both small on its right
+};
+
+static bool s_ursoMainDrawn = false; // an image already went to the main window this frame
+static float s_ursoAspect[2] = { 16.0f / 9.0f, 16.0f / 9.0f }; // [0] TV, [1] GamePad, from their last images
+
+static sint32 Urso_Layout()
+{
+	static bool keyWasDown[6]{};
+	const bool ctrl = gui_isKeyDown(PlatformKeyCodes::LCONTROL) || gui_isKeyDown(PlatformKeyCodes::RCONTROL);
+	for (sint32 i = 0; i < 6; i++)
+	{
+		const bool down = ctrl && gui_isKeyDown((uint32)('0' + i)); // '0'..'5' are their Windows virtual-key codes
+		if (down && !keyWasDown[i])
+			GetConfig().urso_screen_layout = i; // saved with the other settings when Cemu closes
+		keyWasDown[i] = down;
+	}
+	const sint32 layout = GetConfig().urso_screen_layout;
+	return (layout >= kUrsoOff && layout <= kUrsoHybrid) ? layout : kUrsoOff;
+}
+
+// The largest rectangle of the given aspect inside a box; alignX / alignY: 0 = start, 1 = centre, 2 = end.
+static UrsoQuad Urso_Fit(float bx, float by, float bw, float bh, float aspect, int alignX, int alignY)
+{
+	float w = bw, h = bw / aspect;
+	if (h > bh)
+	{
+		h = bh;
+		w = bh * aspect;
+	}
+	const float x = bx + (bw - w) * alignX / 2.0f, y = by + (bh - h) * alignY / 2.0f;
+	return { (sint32)x, (sint32)y, (sint32)w, (sint32)h, false, false };
+}
+
+// Where one screen goes in the main window: up to two places (the hybrid shows the leading screen twice).
+static int Urso_Places(sint32 layout, bool leading, float leadAspect, float otherAspect, UrsoQuad* out)
+{
+	int w, h;
+	gui_getWindowPhysSize(w, h);
+	const float W = (float)w, H = (float)h;
+	switch (layout)
+	{
+	case kUrsoSingle:
+		if (!leading)
+			return 0;
+		out[0] = Urso_Fit(0, 0, W, H, leadAspect, 1, 1);
+		return 1;
+	case kUrsoStacked:
+		out[0] = leading ? Urso_Fit(0, 0, W, H / 2, leadAspect, 1, 2) : Urso_Fit(0, H / 2, W, H / 2, otherAspect, 1, 0);
+		return 1;
+	case kUrsoSideBySide:
+		out[0] = leading ? Urso_Fit(0, 0, W / 2, H, leadAspect, 2, 1) : Urso_Fit(W / 2, 0, W / 2, H, otherAspect, 0, 1);
+		return 1;
+	case kUrsoLarge:
+	{
+		// 4:1 in width, as Azahar's Large Screen; both screens' bottoms on one line, the pair centred
+		const UrsoQuad big = Urso_Fit(0, 0, W * 0.8f, H, leadAspect, 2, 1);
+		const float sw = W * 0.2f, sh = sw / otherAspect;
+		const float shift = (W - (big.width + sw)) / 2.0f - big.x;
+		if (leading)
+			out[0] = { (sint32)(big.x + shift), big.y, big.width, big.height, false, false };
+		else
+			out[0] = { (sint32)(big.x + big.width + shift), (sint32)(big.y + big.height - sh), (sint32)sw, (sint32)sh, false, false };
+		return 1;
+	}
+	case kUrsoHybrid:
+	{
+		// as melonDS's Hybrid: the leading screen large on the left, a small copy of it and the other on the right
+		const UrsoQuad big = Urso_Fit(0, 0, W * 0.75f, H, leadAspect, 2, 1);
+		const float cx = (float)(big.x + big.width), cw = W * 0.25f;
+		const UrsoQuad smallLead = Urso_Fit(cx, (float)big.y, cw, big.height / 2.0f, leadAspect, 0, 0);
+		const UrsoQuad smallOther = Urso_Fit(cx, big.y + big.height / 2.0f, cw, big.height / 2.0f, otherAspect, 0, 2);
+		if (!leading)
+		{
+			out[0] = smallOther;
+			return 1;
+		}
+		out[0] = big;
+		out[1] = smallLead;
+		return 2;
+	}
+	}
+	return 0;
+}
+
+// One scan-buffer copy (isDRC: the GamePad's) into the main window, at its places of the layout.
+static void Urso_DrawInMain(LatteTextureView* texView, bool isDRC, bool drcLeads, sint32 layout)
+{
+	sint32 ew, eh;
+	texView->baseTexture->GetEffectiveSize(ew, eh, 0);
+	if (ew > 0 && eh > 0)
+		s_ursoAspect[isDRC ? 1 : 0] = (float)ew / (float)eh;
+	const bool leading = isDRC == drcLeads;
+	const float leadAspect = s_ursoAspect[drcLeads ? 1 : 0], otherAspect = s_ursoAspect[drcLeads ? 0 : 1];
+	UrsoQuad places[2];
+	const int n = Urso_Places(layout, leading, leadAspect, otherAspect, places);
+	for (int i = 0; i < n; i++)
+	{
+		places[i].clear = !s_ursoMainDrawn;
+		places[i].ui = leading && i == 0;
+		_copyToBackbuffer(texView, false, &places[i]);
+		s_ursoMainDrawn = true;
+	}
+}
+
+void LatteRenderTarget_itHLECopyColorBufferToScanBuffer(MPTR colorBufferPtr,uint32 colorBufferWidth, uint32 colorBufferHeight, uint32 colorBufferSliceIndex, uint32 colorBufferFormat, uint32 colorBufferPitch, Latte::E_HWTILEMODE colorBufferTilemode, uint32 colorBufferSwizzle, uint32 renderTarget)
 {
 	cemu_assert_debug(colorBufferSliceIndex == 0); // todo - support for non-zero slice
 	LatteTextureView* texView = LatteTC_GetTextureSliceViewOrTryCreate(colorBufferPtr, MPTR_NULL, (Latte::E_GX2SURFFMT)colorBufferFormat, colorBufferTilemode, colorBufferWidth, colorBufferHeight, 1, colorBufferPitch, colorBufferSwizzle, 0, 0, true);
@@ -1036,6 +1177,15 @@ void LatteRenderTarget_itHLECopyColorBufferToScanBuffer(MPTR colorBufferPtr, uin
 
 	if ((renderTarget & RENDER_TARGET_DRC) && g_renderer->IsPadWindowActive())
 		LatteRenderTarget_copyToBackbuffer(texView, true);
+	if (const sint32 layout = Urso_Layout(); layout != kUrsoOff)
+	{
+		const bool drcLeads = swkbd_hasKeyboardInputHook() == false && (isDRCPrimary ^ altScreenRequested);
+		if (renderTarget & RENDER_TARGET_TV)
+			Urso_DrawInMain(texView, false, drcLeads, layout);
+		if (renderTarget & RENDER_TARGET_DRC)
+			Urso_DrawInMain(texView, true, drcLeads, layout);
+		return;
+	}
 	if (((renderTarget & RENDER_TARGET_TV) && !showDRC) || ((renderTarget & RENDER_TARGET_DRC) && showDRC))
 		LatteRenderTarget_copyToBackbuffer(texView, false);
 }
