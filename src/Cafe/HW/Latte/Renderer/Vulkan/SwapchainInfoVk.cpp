@@ -84,6 +84,12 @@ void SwapchainInfoVk::Create()
 	result = vkCreateRenderPass(m_logicalDevice, &renderPassInfo, nullptr, &m_swapchainRenderPass);
 	if (result != VK_SUCCESS)
 		UnrecoverableError("Failed to create renderpass for swapchain");
+	// Urso fork: a second quad in the same frame (TV and GamePad in one window) keeps the first one
+	colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	colorAttachment.initialLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+	result = vkCreateRenderPass(m_logicalDevice, &renderPassInfo, nullptr, &m_swapchainRenderPassLoad);
+	if (result != VK_SUCCESS)
+		UnrecoverableError("Failed to create renderpass for swapchain");
 
 	// create swapchain image views
 	m_swapchainImageViews.resize(m_swapchainImages.size());
@@ -175,6 +181,11 @@ void SwapchainInfoVk::Cleanup()
 	{
 		vkDestroyRenderPass(m_logicalDevice, m_swapchainRenderPass, nullptr);
 		m_swapchainRenderPass = nullptr;
+	}
+	if (m_swapchainRenderPassLoad)
+	{
+		vkDestroyRenderPass(m_logicalDevice, m_swapchainRenderPassLoad, nullptr);
+		m_swapchainRenderPassLoad = nullptr;
 	}
 
 	for (auto& imageView : m_swapchainImageViews)

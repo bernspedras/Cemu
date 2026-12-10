@@ -475,6 +475,8 @@ struct CemuConfig
 	ConfigValue<sint32> upscale_filter{kBicubicFilter};
 	ConfigValue<sint32> downscale_filter{kLinearFilter};
 	ConfigValue<sint32> fullscreen_scaling{kKeepAspectRatio};
+	// Urso fork: TV and GamePad laid out together in the main window (0 = off, as upstream); Ctrl+0..5 switch it live
+	ConfigValue<sint32> urso_screen_layout{0};
 
 	// audio
 	sint32 audio_api = 0;

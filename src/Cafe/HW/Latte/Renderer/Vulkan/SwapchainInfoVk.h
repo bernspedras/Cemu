@@ -84,6 +84,7 @@ struct SwapchainInfoVk
 	std::vector<VkSemaphore> m_presentSemaphores; // indexed by swapchainImageIndex
 
 	VkRenderPass m_swapchainRenderPass = nullptr;
+	VkRenderPass m_swapchainRenderPassLoad = nullptr; // Urso fork: the same pass, keeping what an earlier quad drew this frame
 
 private:
 	uint32 m_acquireIndex = 0;
