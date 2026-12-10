@@ -1027,7 +1027,8 @@ static void _copyToBackbuffer(LatteTextureView* textureView, bool isPadView, con
 
 // Urso fork: the TV and the GamePad laid out together in the main window, as DS / 3DS emulators lay out their two
 // screens. The GamePad window, when open, still gets the GamePad image too (a phone can show it from there).
-// Ctrl+1..5 pick a layout, Ctrl+0 goes back to upstream's behaviour; Ctrl+Tab still swaps which screen leads.
+// Ctrl+Shift+1..5 pick a layout, Ctrl+Shift+0 goes back to upstream's behaviour; Ctrl+Tab still swaps which screen
+// leads. (The same keys in our melonDS and Azahar forks: Azahar has Ctrl+3 for 3D, so plain Ctrl+digit was out.)
 enum UrsoLayout : sint32
 {
 	kUrsoOff = 0,        // upstream: one screen in the main window
@@ -1044,10 +1045,12 @@ static float s_ursoAspect[2] = { 16.0f / 9.0f, 16.0f / 9.0f }; // [0] TV, [1] Ga
 static sint32 Urso_Layout()
 {
 	static bool keyWasDown[6]{};
-	const bool ctrl = gui_isKeyDown(PlatformKeyCodes::LCONTROL) || gui_isKeyDown(PlatformKeyCodes::RCONTROL);
+	// Windows virtual-key codes: Cemu keeps left/right Ctrl (162/163) and Shift (160/161) apart; '0'..'5' are 48..53
+	const bool ctrl = (WindowSystem::IsKeyDown(162u) || WindowSystem::IsKeyDown(163u))
+		&& (WindowSystem::IsKeyDown(160u) || WindowSystem::IsKeyDown(161u));
 	for (sint32 i = 0; i < 6; i++)
 	{
-		const bool down = ctrl && gui_isKeyDown((uint32)('0' + i)); // '0'..'5' are their Windows virtual-key codes
+		const bool down = ctrl && WindowSystem::IsKeyDown((uint32)('0' + i));
 		if (down && !keyWasDown[i])
 			GetConfig().urso_screen_layout = i; // saved with the other settings when Cemu closes
 		keyWasDown[i] = down;
@@ -1073,7 +1076,7 @@ static UrsoQuad Urso_Fit(float bx, float by, float bw, float bh, float aspect, i
 static int Urso_Places(sint32 layout, bool leading, float leadAspect, float otherAspect, UrsoQuad* out)
 {
 	int w, h;
-	gui_getWindowPhysSize(w, h);
+	WindowSystem::GetWindowPhysSize(w, h);
 	const float W = (float)w, H = (float)h;
 	switch (layout)
 	{
